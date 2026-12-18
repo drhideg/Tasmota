@@ -687,6 +687,7 @@ int addSeenDevice(const uint8_t *mac, uint8_t addrtype, const char *name, int8_t
       if ((!seenDevices[i]->name[0]) && name[0]){
         strncpy(seenDevices[i]->name, name, sizeof(seenDevices[i]->name));
         seenDevices[i]->name[sizeof(seenDevices[i]->name)-1] = 0;
+        NoHtmlJsonToUnderscore(seenDevices[i]->name);  // GHSA-gj34-3p5v-q8rv
       }
       devicefound = 1;
       break;
@@ -718,6 +719,7 @@ int addSeenDevice(const uint8_t *mac, uint8_t addrtype, const char *name, int8_t
       memcpy(dev->mac, mac, 6);
       strncpy(dev->name, name, sizeof(dev->name));
       dev->name[sizeof(dev->name)-1] = 0;
+      NoHtmlJsonToUnderscore(dev->name);  // GHSA-gj34-3p5v-q8rv
       dev->lastseen = now;
       dev->addrtype = addrtype;
       dev->RSSI = RSSI;
@@ -1818,12 +1820,26 @@ static void BLEPreInit(void) {
 }
 
 
+#ifndef BLE_ESP32_NO_NETWORK_START_SEC
+#define BLE_ESP32_NO_NETWORK_START_SEC 0   // Seconds after boot before BLE starts if neither wifi nor ethernet is up, 0 = wait for the network
+#endif
+
 static void BLEInit(void) {
   if (BLEMode == BLEModeDisabled) return;
 
   if (BLEInitState) { return; }
 
-  if (TasmotaGlobal.global_state.wifi_down && TasmotaGlobal.global_state.eth_down) { return; }
+  if (TasmotaGlobal.global_state.wifi_down && TasmotaGlobal.global_state.eth_down) {
+#if BLE_ESP32_NO_NETWORK_START_SEC > 0
+    // No network: start BLE anyway once the delay since boot has passed, so BLE devices
+    // keep working when the access point is unreachable. Make sure wifi is allowed to
+    // sleep if it connects later, as BLE and wifi share the radio.
+    if (TasmotaGlobal.uptime < BLE_ESP32_NO_NETWORK_START_SEC) { return; }
+    TasmotaGlobal.wifi_stay_asleep = true;
+#else
+    return;
+#endif  // BLE_ESP32_NO_NETWORK_START_SEC
+  }
 
   if (!TasmotaGlobal.global_state.wifi_down) {
     TasmotaGlobal.wifi_stay_asleep = true;
@@ -3884,7 +3900,7 @@ void HandleBleConfiguration(void)
         uint32_t lastseenS = (uint32_t) lastseen;
         uint32_t ageS = nowS-lastseenS;
 
-        WSContentSend_P(HTTP_BLE_DEV, addr, addrtype, alias, dev->name, dev->RSSI, ageS, dev->maxAge);
+        WSContentSend_P(HTTP_BLE_DEV, addr, addrtype, HtmlEscape(alias).c_str(), HtmlEscape(dev->name).c_str(), dev->RSSI, ageS, dev->maxAge);
       }
       WSContentSend_P(HTTP_BLE_DEV_END);
     }

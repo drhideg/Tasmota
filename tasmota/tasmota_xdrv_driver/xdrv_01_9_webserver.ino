@@ -63,10 +63,18 @@ const uint16_t HTTP_OTA_RESTART_RECONNECT_TIME = 10000;  // milliseconds - Allow
 #include "TasmotaWebServer.h"
 #include <DNSServer.h>
 
-#ifdef USE_UNISHOX_COMPRESSION
-  #include "./html_compressed/HTTP_HEADER1_ES6.h"
+#if defined(USE_CUSTOM_FAVICON) && defined(USE_UFILESYS)
+  #ifdef USE_UNISHOX_COMPRESSION
+    #include "./html_compressed/HTTP_HEADER1_FAVICON_ES6.h"
+  #else
+    #include "./html_uncompressed/HTTP_HEADER1_FAVICON_ES6.h"
+  #endif
 #else
-  #include "./html_uncompressed/HTTP_HEADER1_ES6.h"
+  #ifdef USE_UNISHOX_COMPRESSION
+    #include "./html_compressed/HTTP_HEADER1_ES6.h"
+  #else
+    #include "./html_uncompressed/HTTP_HEADER1_ES6.h"
+  #endif
 #endif
 
 const char HTTP_SCRIPT_COUNTER[] PROGMEM =
@@ -2292,7 +2300,7 @@ void HandleTemplateConfiguration(void) {
     WSContentBegin(200, CT_PLAIN);
     WSContentSend_P(PSTR("%s}1"), AnyModuleName(module).c_str());  // NAME: Generic
     for (uint32_t i = 0; i < nitems(template_gp.io); i++) {        // 17,148,29,149,7,255,255,255,138,255,139,255,255
-#if CONFIG_IDF_TARGET_ESP32C2 || CONFIG_IDF_TARGET_ESP32C3 || CONFIG_IDF_TARGET_ESP32C5 || CONFIG_IDF_TARGET_ESP32C6 || CONFIG_IDF_TARGET_ESP32C61
+#if CONFIG_IDF_TARGET_ESP32C2 || CONFIG_IDF_TARGET_ESP32C3 || CONFIG_IDF_TARGET_ESP32C5 || CONFIG_IDF_TARGET_ESP32C6 || CONFIG_IDF_TARGET_ESP32C61 || CONFIG_IDF_TARGET_ESP32S31
       // ESP32C2/C3/C5/C6/C61 we always send all GPIOs, Flash are just hidden
       WSContentSend_P(PSTR("%s%d"), (i>0)?",":"", template_gp.io[i]);
 #else
@@ -2341,8 +2349,8 @@ void HandleTemplateConfiguration(void) {
                        "<hr>"));
   WSContentSend_P(HTTP_TABLE100);  // "<table style='width:100%%'>"
   for (uint32_t i = 0; i < MAX_GPIO_PIN; i++) {
-#if CONFIG_IDF_TARGET_ESP32C2 || CONFIG_IDF_TARGET_ESP32C3 || CONFIG_IDF_TARGET_ESP32C5 || CONFIG_IDF_TARGET_ESP32C6 || CONFIG_IDF_TARGET_ESP32C61
-    // ESP32C2/C3/C5/C6/C61 all gpios are in the template, flash are hidden
+#if CONFIG_IDF_TARGET_ESP32C2 || CONFIG_IDF_TARGET_ESP32C3 || CONFIG_IDF_TARGET_ESP32C5 || CONFIG_IDF_TARGET_ESP32C6 || CONFIG_IDF_TARGET_ESP32C61 || CONFIG_IDF_TARGET_ESP32S31
+    // ESP32C2/C3/C5/C6/C61/S31 all gpios are in the template, flash are hidden
     bool hidden = FlashPin(i);
     WSContentSend_P(PSTR("<tr%s><td><b><font color='#%06x'>" D_GPIO "%d</font></b></td><td%s><select id='g%d' onchange='ot(%d,this.value)'></select></td>"),
       hidden ? PSTR(" hidden") : "",
@@ -2391,11 +2399,7 @@ uint16_t WebGetGpioArg(uint32_t i) {
 
 void TemplateSaveSettings(void) {
   char tmp[TOPSZ];                                      // WebGetArg NAME and GPIO/BASE/FLAG byte value
-#ifdef ESP8266
-  char command[300];                                    // Template command string
-#else
-  char command[500];                                    // Template command string supporting P4 (55 GPIOs)
-#endif
+  char command[TOPSZ + 60 + (MAX_GPIO_PIN * 6)];        // Template command string
 
   WebGetArg(PSTR("s1"), tmp, sizeof(tmp));              // NAME
   snprintf_P(command, sizeof(command), PSTR(D_CMND_TEMPLATE " {\"" D_JSON_NAME "\":\"%s\",\"" D_JSON_ARCH "\":\"%s\",\"" D_JSON_GPIO "\":["), tmp, ArchName().c_str());
@@ -4033,11 +4037,13 @@ void HandleHttpCommand(void) {
     char* line;
     size_t len;
     while (GetLog(TasmotaGlobal.templog_level, &index, &line, &len)) {
-      // [14:49:36.123 MQTT: stat/wemos5/RESULT = {"POWER":"OFF"}] > [{"POWER":"OFF"}]
+      // '14:49:36.123 MQT: stat/wemos5/RESULT = {"POWER":"OFF"}' > '{"POWER":"OFF"}'
       char* JSON = (char*)memchr(line, '{', len);
-      if (JSON) {  // Is it a JSON message (and not only [15:26:08 MQT: stat/wemos5/POWER = O])
+      if (JSON) {  // Is it a JSON message (and not only '15:26:08 MQT: stat/wemos5/POWER = O')
+        size_t JSONofs = JSON - line;
+        if (len < JSONofs + 3) { continue; }  // GHSA-7vxx-659p-gvh7: '{' too close to end of line (e.g. 'RSL: x = {') - avoid unsigned underflow
         if (cflg) { WSContentSend_P(PSTR(",")); }
-        uint32_t JSONlen = len - (JSON - line) -3;
+        uint32_t JSONlen = len - JSONofs -3;
         for( ++JSON ; JSONlen && JSON[JSONlen] != '}' ; JSONlen-- );
         WSContentSend(JSON, JSONlen);
         cflg = true;

@@ -1343,7 +1343,7 @@ void Every100mSeconds(void)
 bool CommandsReady(void) {
   bool ready = BACKLOG_EMPTY ;
 #ifdef USE_UFILESYS
-  ready |= UfsExecuteCommandFileReady();
+  ready &= UfsExecuteCommandFileReady();
 #endif  // USE_UFILESYS
   return ready;
 }
@@ -2216,6 +2216,21 @@ void GpioInit(void)
 
 //  AddLog(LOG_LEVEL_DEBUG, PSTR("DBG: TasmotaGlobal.gpio_pin %*_V"), nitems(TasmotaGlobal.gpio_pin), (uint8_t*)TasmotaGlobal.gpio_pin);
 
+#ifdef ESP32
+  // Initialize native monostable relays when power
+  // restoration is disabled and startup state is OFF.
+  if (!Settings->flag.save_state &&
+      (POWER_ALL_OFF == Settings->poweronstate)) {
+    for (uint32_t i = 0; i < MAX_RELAYS; i++) {
+      if (PinUsed(GPIO_REL1, i) &&
+          !bitRead(TasmotaGlobal.rel_bistable, i)) {
+        DigitalWrite(GPIO_REL1, i,
+                     bitRead(TasmotaGlobal.rel_inverted, i));
+      }
+    }
+  }
+#endif  // ESP32
+
   if (ResetReasonPowerOn()) {
     TasmotaGlobal.power_on_delay = Settings->param[P_POWER_ON_DELAY2];  // SetOption47 - Delay switching relays to reduce power surge at power on
     if (TasmotaGlobal.power_on_delay) {
@@ -2390,6 +2405,19 @@ void GpioInit(void)
 
   XdrvCall(FUNC_SETUP_RING1);                              // Setup RTC hardware
   XsnsXdrvCall(FUNC_SETUP_RING2);                          // Setup hardware supporting virtual switches/buttons/relays
+
+#ifndef FIRMWARE_MINIMAL
+  if (Settings->virtual_relays > 0) {                      // (VRelay) Number of virtual relays
+    uint32_t relay_offset = TasmotaGlobal.devices_present;
+    uint32_t relay_max = Settings->virtual_relays;
+    relay_max -= UpdateDevicesPresent(relay_max);
+    if (relay_max) {
+      TasmotaGlobal.vrelay_first = relay_offset + 1;
+      TasmotaGlobal.vrelay_last = relay_offset + relay_max;
+      VRelayLog();
+    }
+  }
+#endif  // FIRMWARE_MINIMAL
 
   TasmotaGlobal.light_type = LT_BASIC;                     // Use basic PWM control if SetOption15 = 0
 
